@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>ISA exec page</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Reem+Kufi:wght@500;700&display=swap">
+<style>
+:root{--paper:#ecdcc4;--ink:#241417;--maroon:#641a24;color-scheme:light}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.5 "Reem Kufi",system-ui,sans-serif;word-spacing:.12em}
+button,input{font:inherit;word-spacing:inherit;min-height:48px;border-radius:4px}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+#lock{min-height:100svh;display:grid;align-content:center;max-width:420px;margin:auto;padding:24px}
+h1{margin:0 0 4px;font-size:40px;line-height:1.1}#lock p{margin:0 0 24px}
+label{display:block;margin-bottom:6px}
+.row{display:flex;gap:8px}
+input{flex:1;min-width:0;padding:0 14px;border:1.5px solid var(--ink);background:#fff9ee;color:inherit}
+button{padding:0 16px;border:1.5px solid var(--ink);background:none;color:inherit;cursor:pointer}
+#go{width:100%;margin-top:12px;background:var(--maroon);border-color:var(--maroon);color:#f1e4cc}
+#go:disabled{opacity:.7;cursor:wait}
+#lock #note{margin:12px 0 0;min-height:1.5em}
+#open{display:flex;flex-direction:column;height:100svh}
+nav{display:flex;gap:8px;padding:8px max(12px,4vw);background:var(--maroon);color:#f1e4cc}
+nav button{min-height:44px;border-color:transparent}nav button[aria-pressed=true]{background:#f1e4cc;color:var(--maroon)}
+nav :focus-visible{outline-color:#f1e4cc}
+nav #out{margin-left:auto}
+#view{position:relative;flex:1;min-height:0}
+#view iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+#wait{position:absolute;inset:40% 16px auto;margin:0;text-align:center}
+</style></head><body>
+<form id="lock">
+  <h1>ISA exec page</h1>
+  <p>For the exec team only.</p>
+  <label for="pw">Password</label>
+  <div class="row"><input id="pw" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required><button type="button" id="eye" aria-pressed="false">Show</button></div>
+  <button id="go">Open</button>
+  <p id="note" role="status"></p>
+</form>
+<div id="open" hidden>
+  <nav><button data-page="patch">Patch hoodie</button><button data-page="noor">Noor hoodie</button><button id="out">Lock</button></nav>
+  <div id="view"><p id="wait" role="status"></p></div>
+</div>
+<script>
+const BUILD = {"version":"6e273734","iterations":1000000,"salt":"dM3/WjWScRTLNKrNtO0/Ig==","check":"nZyoK4BCCZ2F7Eg7TA0AEt+ZTUWFxF++6bpoIIu0"};
+const $ = s => document.querySelector(s), b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const store = { get: () => { try { return sessionStorage.getItem('isa-exec') } catch { return null } }, set: v => { try { v ? sessionStorage.setItem('isa-exec', v) : sessionStorage.removeItem('isa-exec') } catch {} } };
+let key = null, urls = {}, turn = 0;
+
+// "Word word", "word-word" and stray spaces all count as the same password
+const tidy = s => s.trim().toLowerCase().replace(/[\s-]+/g, '-');
+async function derive(password) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(tidy(password)), 'PBKDF2', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(BUILD.salt), iterations: BUILD.iterations }, base, 256));
+}
+const load = raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+const decrypt = (k, data) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.subarray(0, 12) }, k, data.subarray(12));
+const fits = async k => { try { await decrypt(k, b64(BUILD.check)); return true } catch { return false } };
+
+async function text(name) {
+  const r = await fetch(`${name}.bin?v=${BUILD.version}`);
+  if (!r.ok) throw new Error(`${name}: ${r.status}`);
+  const packed = await decrypt(key, new Uint8Array(await r.arrayBuffer()));
+  return new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
+// also called by the mockups themselves when someone switches fit
+window.scriptUrl = name => urls[name] ||= text(name).then(t => URL.createObjectURL(new Blob([t], { type: 'text/javascript' }))).catch(e => { delete urls[name]; throw e });
+
+async function show(page) {
+  const me = ++turn;
+  document.querySelectorAll('[data-page]').forEach(b => b.setAttribute('aria-pressed', b.dataset.page === page));
+  $('#view iframe')?.remove(); $('#wait').textContent = 'Loading the hoodie…';
+  try {
+    const [html, three, mesh] = await Promise.all([text(page), scriptUrl('three'), scriptUrl('mesh-m')]);
+    if (me !== turn) return;
+    const f = document.createElement('iframe');
+    f.title = page === 'patch' ? 'Patch hoodie mockup' : 'Noor hoodie mockup';
+    f.srcdoc = html.replace('%three%', three).replace('%mesh-m%', mesh);
+    $('#view').append(f);
+    f.onload = () => { if (me === turn) $('#wait').textContent = '' };
+  } catch (e) {
+    console.error(e);
+    if (me === turn) $('#wait').textContent = 'This didn’t load. Check your connection and refresh the page.';
+  }
+}
+function enter(k) { key = k; $('#lock').hidden = true; $('#open').hidden = false; show('patch'); }
+
+$('#lock').addEventListener('submit', async e => {
+  e.preventDefault();
+  const go = $('#go'), note = $('#note');
+  go.disabled = true; note.textContent = 'Checking…';
+  try {
+    if (!window.DecompressionStream || !crypto.subtle) { note.textContent = 'This browser is too old for this page. Update it, or try Chrome.'; return; }
+    const raw = await derive($('#pw').value), k = await load(raw);
+    if (!await fits(k)) { note.textContent = 'That password isn’t right. Try again.'; $('#pw').select(); return; }
+    store.set(btoa(String.fromCharCode(...raw))); note.textContent = ''; $('#pw').value = ''; enter(k);
+  } finally { go.disabled = false; }
+});
+$('#eye').addEventListener('click', () => { const on = $('#pw').type === 'password'; $('#pw').type = on ? 'text' : 'password'; $('#eye').textContent = on ? 'Hide' : 'Show'; $('#eye').setAttribute('aria-pressed', on); });
+document.querySelectorAll('[data-page]').forEach(b => b.addEventListener('click', () => show(b.dataset.page)));
+$('#out').addEventListener('click', () => { store.set(null); location.reload(); });
+(async () => { const s = store.get(); if (!s) return; const k = await load(b64(s)); if (await fits(k)) enter(k); else store.set(null); })();
+</script>
+</body></html>
